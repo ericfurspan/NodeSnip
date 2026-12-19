@@ -97,6 +97,48 @@ function limitCloneImageWait(doc) {
   return () => clearInterval(timer)
 }
 
+// html2canvas copies every computed style of most elements one by one. Chrome lists
+// a page's custom properties (--*) among them, and a site with a large design system
+// has thousands, which froze the tab for many seconds. The copied values are already
+// resolved, so the copy doesn't need them. Chrome lists them after the standard
+// properties: while html2canvas runs, this ends each list before the first one.
+// Content scripts have their own `window`, so the page never sees the replacement.
+// Returns a function that puts the original back.
+function hideCustomProperties(view) {
+  const original = view.getComputedStyle
+  const names = [...original.call(view, view.document.documentElement)]
+  const firstCustom = names.findIndex(name => name.startsWith('--'))
+  const standardCount = firstCustom === -1 ? names.length : firstCustom
+  view.getComputedStyle = (...args) => {
+    const style = original.apply(view, args)
+    if (style.length > standardCount) {
+      Object.defineProperty(style, 'length', { value: standardCount, configurable: true })
+    }
+    return style
+  }
+  return () => { view.getComputedStyle = original }
+}
+
+// html2canvas can only be pointed at an HTML element. For an SVG element (an icon,
+// a logo, one shape in a chart) this returns the HTML element around it, plus the
+// crop that leaves just the element the user picked.
+function resolveRenderTarget(target) {
+  let host = target
+  while (host.parentElement && !(host instanceof HTMLElement)) host = host.parentElement
+  if (host === target) return { host, crop: {} }
+  const outer = host.getBoundingClientRect()
+  const inner = target.getBoundingClientRect()
+  return {
+    host,
+    crop: {
+      x: inner.left - outer.left,
+      y: inner.top - outer.top,
+      width: Math.ceil(inner.width),
+      height: Math.ceil(inner.height),
+    },
+  }
+}
+
 // True when an error represents an expected browser limitation (cross-origin frame,
 // detached element) rather than a genuine defect. Errors we raise ourselves are
 // tagged with `expected`; html2canvas exports no typed errors, so its own failures
@@ -147,8 +189,11 @@ export async function captureElement(target) {
     }
   }
 
+  const { host, crop } = resolveRenderTarget(target)
   const stopImageWait = limitCloneImageWait(target.ownerDocument)
-  const canvas = await html2canvas(target, {
+  const restoreComputedStyle = hideCustomProperties(target.ownerDocument.defaultView)
+  const canvas = await html2canvas(host, {
+    ...crop,
     useCORS: true,
     logging: false,
     // Capture against the page's real background instead of html2canvas's default
@@ -167,7 +212,10 @@ export async function captureElement(target) {
       clampNegativeSvgRects(doc)
       normalizeDocumentColors(doc)
     },
-  }).finally(stopImageWait)
+  }).finally(() => {
+    stopImageWait()
+    restoreComputedStyle()
+  })
 
   return new Promise((resolve, reject) =>
     canvas.toBlob(b => b ? resolve(b) : reject(new Error('toBlob failed')), 'image/png')

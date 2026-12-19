@@ -17,9 +17,10 @@ const fixtures = {
   'color-mix': fixture('.x{background:color-mix(in oklab,red 50%,transparent)}'),
   'lazy image far below': fixture('', '<div id=t>Hello</div><div style="height:9000px"></div><img loading=lazy src="/i.png" width=50 height=50>'),
   'image that never answers': fixture('', '<div id=t>Hello</div><img src="/hang.png" width=50 height=50>'),
+  'svg shape': fixture('', '<div id=h style="padding:20px"><svg width=100 height=60><rect id=t x=10 y=10 width=50 height=30 fill=red /></svg></div>').replace('#t{width:200px;height:80px}', ''),
   '::before oklch + transition': fixture(`.x::before{content:"a";${ok}transition:all .2s}`),
 }
-const sites = ['https://github.com/ericfurspan/NodeSnip', 'https://web.dev', 'https://www.bbc.com/news']
+const sites = ['https://github.com/ericfurspan/NodeSnip', 'https://github.com/facebook/react', 'https://web.dev', 'https://www.bbc.com/news', 'https://tailwindcss.com', 'https://linear.app', 'https://stripe.com', 'https://en.wikipedia.org/wiki/HTML']
 const browser = await chromium.launch({ channel: 'chrome' })
 console.log('Chrome', browser.version())
 async function attempt(name, load, action) {
@@ -43,7 +44,7 @@ async function attempt(name, load, action) {
     await target.scrollIntoViewIfNeeded({ timeout: 5000 })
     const box = await target.boundingBox()
     await run('globalThis.chrome={runtime:{onMessage:{addListener(){}},sendMessage(){}}}')
-    await run(`globalThis.__t=[];(()=>{const t0=Date.now();let last='';setInterval(()=>{const f=document.querySelector('iframe.html2canvas-container');const d=f&&f.contentDocument;const im=d?[...d.images]:[];const s=JSON.stringify({f:!!f,rs:d&&d.readyState,body:d&&d.body&&d.body.childNodes.length,fonts:d&&d.fonts.status,n:im.length,pend:im.filter(i=>!i.complete).length,hooked:im.filter(i=>i.onerror).length,hookPend:im.filter(i=>!i.complete&&i.onerror).length,src:im.filter(i=>!i.complete).slice(0,3).map(i=>i.loading+' '+i.currentSrc.slice(0,60))});if(s!==last){last=s;__t.push((Date.now()-t0)+' '+s)}},20)})()`)
+    await run(`globalThis.__t=[];(()=>{const o=HTMLCanvasElement.prototype.toBlob;HTMLCanvasElement.prototype.toBlob=function(...a){const f=document.querySelector('iframe.html2canvas-container');console.log('[NodeSnip] canvas '+this.width+'x'+this.height);return o.apply(this,a)}})();(()=>{const t0=Date.now();let last='';setInterval(()=>{const f=document.querySelector('iframe.html2canvas-container');const d=f&&f.contentDocument;const im=d?[...d.images]:[];const s=JSON.stringify({f:!!f,rs:d&&d.readyState,body:d&&d.body&&d.body.childNodes.length,fonts:d&&d.fonts.status,n:im.length,pend:im.filter(i=>!i.complete).length,hooked:im.filter(i=>i.onerror).length,hookPend:im.filter(i=>!i.complete&&i.onerror).length,src:im.filter(i=>!i.complete).slice(0,3).map(i=>i.loading+' '+i.currentSrc.slice(0,60))});if(s!==last){last=s;__t.push((Date.now()-t0)+' '+s)}},20)})()`)
     const injected = await run(script)
     if (injected.exceptionDetails) logs.push('inject: ' + injected.exceptionDetails.exception?.description)
     const x = box.x + Math.min(box.width / 2, 100), y = box.y + Math.min(box.height / 2, 20)
@@ -63,12 +64,12 @@ async function attempt(name, load, action) {
     if (Date.now() - started > 3000) console.log('    profile', name, JSON.stringify(Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => k + '=' + Math.round(v))))
     const shown = await page.locator('#nodesnip-error').textContent({ timeout: 300 }).catch(() => '')
     if (ended === 'no file' || ended === 'HUNG') logs.push(ended + ' ' + (await run('JSON.stringify(__t.slice(-9))')).result.value)
-    console.log(`${shown || logs.length ? 'FAIL' : 'ok  '} ${action} ${name} (${Date.now() - started} ms) ${shown} ${logs.join(' || ')}`)
+    console.log(`${shown || /no file|HUNG|failed|skipped|inject/.test(logs.join()) ? 'FAIL' : 'ok  '} ${action} ${name} (${Date.now() - started} ms) ${shown} ${logs.join(' || ')}`)
   } catch (err) {
     console.log(`?    ${action} ${name}: ${err.message.split('\n')[0]} ${await page.evaluate(() => document.title).catch(() => '')}`)
   } finally { await context.close() }
 }
-for (const [name, html] of Object.entries(fixtures).filter(([n]) => /image|important|::before/.test(n))) {
+for (const [name, html] of Object.entries(fixtures).filter(([n]) => /image|important|svg|::before/.test(n))) {
   await attempt(name, async p => {
     await p.route('https://fixture.test/', r => r.fulfill({ contentType: 'text/html', body: html }))
     await p.route('**/i.png', r => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }))
