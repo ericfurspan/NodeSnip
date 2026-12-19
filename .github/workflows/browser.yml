@@ -17,7 +17,8 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm test
-      - run: sed -i "s/sourcemap: false,/sourcemap: false, minify: false,/" scripts/build.mjs && npm run build
+      - run: |
+          sed -i "s/sourcemap: false,/sourcemap: false, minify: false,/" scripts/build.mjs && npm run build
       - run: npm install --no-save playwright-core
       - name: After the fix
         run: cp dist/content.js /tmp/after.js && node tests/browser/diagnose.mjs /tmp/after.js
