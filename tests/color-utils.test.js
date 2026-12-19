@@ -236,6 +236,13 @@ describe('normalizeDocumentColors — document walk', () => {
     expect(el.style.getPropertyPriority('background-color')).toBe('important')
   })
 
+  it('turns transitions off so a rewritten colour applies at once', () => {
+    const el = div('color: oklch(0.7 0.15 200); transition-property: color')
+    normalizeDocumentColors(document, resolve)
+    expect(el.style.getPropertyValue('transition-property')).toBe('none')
+    expect(el.style.getPropertyPriority('transition-property')).toBe('important')
+  })
+
   it('covers every solid colour-bearing property html2canvas parses', () => {
     const props = [
       'color', 'background-color',
@@ -251,9 +258,10 @@ describe('normalizeDocumentColors — document walk', () => {
 
   it('leaves values html2canvas already understands untouched', () => {
     const el = div('color: rgb(1, 2, 3); background-color: hsl(10, 20%, 30%)')
-    const before = el.getAttribute('style')
+    const before = [el.style.color, el.style.backgroundColor]
     normalizeDocumentColors(document, resolve)
-    expect(el.getAttribute('style')).toBe(before)
+    expect([el.style.color, el.style.backgroundColor]).toEqual(before)
+    expect(el.style.getPropertyPriority('color')).toBe('')
   })
 
   it('leaves an unresolvable solid colour untouched rather than guessing', () => {
