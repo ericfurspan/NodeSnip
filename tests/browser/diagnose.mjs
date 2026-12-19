@@ -19,7 +19,7 @@ const fixtures = {
   'image that never answers': fixture('', '<div id=t>Hello</div><img src="/hang.png" width=50 height=50>'),
   '::before oklch + transition': fixture(`.x::before{content:"a";${ok}transition:all .2s}`),
 }
-const sites = ['https://github.com/ericfurspan/NodeSnip', 'https://github.com/facebook/react', 'https://stripe.com', 'https://web.dev', 'https://www.theverge.com', 'https://www.bbc.com/news', 'https://www.nytimes.com', 'https://www.reddit.com', 'https://claude.com']
+const sites = ['https://github.com/ericfurspan/NodeSnip', 'https://web.dev', 'https://www.bbc.com/news']
 const browser = await chromium.launch({ channel: 'chrome' })
 console.log('Chrome', browser.version())
 async function attempt(name, load, action) {
@@ -50,11 +50,17 @@ async function attempt(name, load, action) {
     await page.mouse.move(x, y); await page.mouse.move(x + 1, y + 1)
     await page.mouse.click(x + 1, y + 1)
     const download = action === 'download' ? page.waitForEvent('download', { timeout: 20000 }).then(() => 'saved', () => 'no file') : null
+    console.log('   ', name, JSON.stringify(await page.evaluate(([x, y]) => { const e = document.elementsFromPoint(x, y).find(e => !e.hasAttribute('data-nodesnip')); const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); const all = [...document.querySelectorAll('*')]; return { tag: e.tagName, cls: String(e.className).slice(0, 60), w: r.width, h: r.height, nodes: all.length, custom: all.filter(n => n.closest('*') && n.tagName.includes('-')).length, styleProps: cs.length, customProps: [...cs].filter(p => p.startsWith('--')).length } }, [x, y])))
+    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 5000 }); await cdp.send('Profiler.start')
     const started = Date.now()
     await page.locator(`#ns-btn-${action}`).click({ timeout: 5000 })
     const ended = await Promise.race([download ?? new Promise(() => {}), page.locator('#nodesnip-error').waitFor({ timeout: 20000 }).then(() => 'error', () => 'no file'),
       ...(download ? [] : [page.locator('#nodesnip-spinner').waitFor({ state: 'detached', timeout: 20000 }).then(() => 'copied', () => 'HUNG')])])
     await page.waitForTimeout(100)
+    const { profile } = await cdp.send('Profiler.stop')
+    const self = {}, by = new Map(profile.nodes.map(n => [n.id, n]))
+    profile.samples.forEach((id, i) => { const c = by.get(id).callFrame; const k = c.functionName + ':' + c.lineNumber; self[k] = (self[k] ?? 0) + profile.timeDeltas[i] / 1000 })
+    if (Date.now() - started > 3000) console.log('    profile', name, JSON.stringify(Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => k + '=' + Math.round(v))))
     const shown = await page.locator('#nodesnip-error').textContent({ timeout: 300 }).catch(() => '')
     if (ended === 'no file' || ended === 'HUNG') logs.push(ended + ' ' + (await run('JSON.stringify(__t.slice(-9))')).result.value)
     console.log(`${shown || logs.length ? 'FAIL' : 'ok  '} ${action} ${name} (${Date.now() - started} ms) ${shown} ${logs.join(' || ')}`)

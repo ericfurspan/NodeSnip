@@ -73,25 +73,27 @@ export function clampNegativeSvgRects(doc) {
   })
 }
 
-// html2canvas waits for every image in its hidden clone of the page, with no time
-// limit. A `loading="lazy"` image below the fold never loads there, so the capture
-// would hang forever. While html2canvas runs, this tells those images to load now,
-// and reports any still unfinished after IMAGE_TIMEOUT_MS as failed, which
-// html2canvas accepts. Returns a function that stops the watch.
-function settleCloneImages(doc) {
+// html2canvas waits for every image in its hidden clone of the page to finish
+// loading, and nothing limits that wait: one image that never answers and the
+// capture never ends. While html2canvas runs, this gives those images
+// IMAGE_TIMEOUT_MS, then drops the ones still loading from the clone, so the
+// capture goes on without them. Returns a function that stops the watch.
+function limitCloneImageWait(doc) {
   const existing = new Set(doc.querySelectorAll('iframe.html2canvas-container'))
   let deadline = null
   const timer = setInterval(() => {
     const frame = [...doc.querySelectorAll('iframe.html2canvas-container')]
       .find(el => !existing.has(el))
-    const pending = [...(frame?.contentDocument?.images ?? [])].filter(img => !img.complete)
-    if (!pending.length) return
+    if (!frame) return
     deadline ??= Date.now() + IMAGE_TIMEOUT_MS
-    for (const img of pending) {
-      img.loading = 'eager'
-      if (Date.now() >= deadline) img.dispatchEvent(new Event('error'))
+    if (Date.now() < deadline) return
+    for (const img of frame.contentDocument?.images ?? []) {
+      if (img.complete) continue
+      img.closest('picture')?.querySelectorAll('source').forEach(source => source.remove())
+      img.removeAttribute('srcset')
+      img.removeAttribute('src')
     }
-  }, 50)
+  }, 100)
   return () => clearInterval(timer)
 }
 
@@ -145,7 +147,7 @@ export async function captureElement(target) {
     }
   }
 
-  const stopSettling = settleCloneImages(target.ownerDocument)
+  const stopImageWait = limitCloneImageWait(target.ownerDocument)
   const canvas = await html2canvas(target, {
     useCORS: true,
     logging: false,
@@ -165,7 +167,7 @@ export async function captureElement(target) {
       clampNegativeSvgRects(doc)
       normalizeDocumentColors(doc)
     },
-  }).finally(stopSettling)
+  }).finally(stopImageWait)
 
   return new Promise((resolve, reject) =>
     canvas.toBlob(b => b ? resolve(b) : reject(new Error('toBlob failed')), 'image/png')
