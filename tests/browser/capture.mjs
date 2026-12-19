@@ -12,6 +12,8 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
 
 const OUT = 'browser-captures'
+// Any font that looks unlike the default one.
+const FONT = '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf'
 const script = readFileSync('dist/content.js', 'utf8')
 const BLUE = 'oklch(0.5 0.2 260)'
 const box = (css, body = '<div id="t"></div>') =>
@@ -36,6 +38,30 @@ const cases = {
     html: box('img{display:block}#t{color:white;font:40px/80px sans-serif;text-indent:120px}', '<div id="t">HH</div>'),
     check: textIsCentered,
   },
+  'styles added by script': {
+    html: `<!doctype html><div id="t">some text</div><script>
+      const sheet = new CSSStyleSheet()
+      sheet.replaceSync('#t{width:200px;height:80px;background:${BLUE};color:white;font:20px/80px sans-serif}')
+      document.adoptedStyleSheets = [sheet]
+    </script>`,
+    check: looksLikePage,
+  },
+  'font added by script': {
+    html: box('#t{color:white;font:30px/80px Added,sans-serif;white-space:nowrap}',
+      `<div id="t">illi</div><script>
+        new FontFace('Added', 'url(/font.ttf)').load().then(font => {
+          document.fonts.add(font)
+          document.body.className = 'ready'
+        })
+      </script>`),
+    ready: '.ready',
+    check: looksLikePage,
+  },
+  'part of the page drawn only on screen': {
+    html: box('#t{margin-top:3000px;color:white;font:20px/80px sans-serif}#t>p{margin:0;content-visibility:auto;contain-intrinsic-size:auto 80px}',
+      '<div id="t"><p>some text</p></div>'),
+    check: looksLikePage,
+  },
   'page with thousands of custom properties': {
     html: box(`:root{${manyVariables}}`, `<div id="t"></div><x-page>${'<p>text</p>'.repeat(1500)}</x-page>`),
   },
@@ -53,14 +79,26 @@ function textIsCentered(png) {
   }
 }
 
+// Nearly every pixel is close to what Chrome itself draws; letter edges may differ.
+function looksLikePage(png, page) {
+  let far = 0
+  for (let at = 0; at < png.data.length; at += 4) {
+    if ([0, 1, 2].some(i => Math.abs(png.data[at + i] - page.data[at + i]) > 90)) far++
+  }
+  const share = far / (png.width * png.height)
+  console.log(`  ${(share * 100).toFixed(2)}% of pixels differ`)
+  if (share > 0.01) throw new Error(`${(share * 100).toFixed(1)}% of pixels differ from the page`)
+}
+
 const isBlue = ([r, g, b]) => b > 120 && b > r + 60 && b > g + 40
 
-async function capture(page, name, { html, check }) {
+async function capture(page, name, { html, check, ready = '#t' }) {
   await page.route('https://fixture.test/**', route =>
     route.request().url().endsWith('/hang.png') ? undefined
+      : route.request().url().endsWith('/font.ttf') ? route.fulfill({ contentType: 'font/ttf', path: FONT })
       : route.fulfill({ contentType: 'text/html', body: html }))
   await page.goto('https://fixture.test/', { waitUntil: 'commit' })
-  await page.locator('#t').waitFor()
+  await page.locator(ready).waitFor()
 
   const cdp = await page.context().newCDPSession(page)
   const { frameTree } = await cdp.send('Page.getFrameTree')
@@ -72,6 +110,7 @@ async function capture(page, name, { html, check }) {
   if (exceptionDetails) throw new Error(`content script failed: ${exceptionDetails.exception?.description}`)
 
   await page.locator('#t').scrollIntoViewIfNeeded()
+  const shown = PNG.sync.read(await page.locator('#t').screenshot({ path: `${OUT}/${name.replaceAll(' ', '-')}-page.png` }))
   const { x, y, width, height } = await page.locator('#t').boundingBox()
   await page.mouse.move(x + width / 2, y + height / 2)
   await page.mouse.click(x + width / 2, y + height / 2)
@@ -91,7 +130,7 @@ async function capture(page, name, { html, check }) {
     const color = [...png.data.subarray(at, at + 3)]
     if (!isBlue(color)) throw new Error(`pixel ${px},${py} is rgb(${color}), expected blue`)
   }
-  check?.(png)
+  check?.(png, shown)
 }
 
 mkdirSync(OUT, { recursive: true })
