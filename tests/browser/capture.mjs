@@ -47,7 +47,7 @@ const cases = {
     check: looksLikePage,
   },
   'font added by script': {
-    html: box('#t{color:white;font:30px/80px Added,sans-serif;white-space:nowrap}',
+    html: box('#t{color:white;font:30px/40px Added,sans-serif;white-space:nowrap}',
       `<div id="t">illi illi</div><script>
         new FontFace('Added', 'url(/font.ttf)').load().then(font => {
           document.fonts.add(font)
