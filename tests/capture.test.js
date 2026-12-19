@@ -158,6 +158,29 @@ describe('captureElement', () => {
     expect(html2canvas).toHaveBeenCalledWith(target, expect.objectContaining({ useCORS: true }))
   })
 
+  it('renders the HTML element around an SVG shape, cropped to the shape', async () => {
+    const rect = svgRect()
+    const host = target
+    host.appendChild(rect.ownerSVGElement)
+    host.getBoundingClientRect = () => ({ left: 10, top: 20, width: 500, height: 400 })
+    rect.getBoundingClientRect = () => ({ left: 35, top: 50, width: 40.2, height: 30 })
+    await captureElement(rect)
+    expect(html2canvas).toHaveBeenCalledWith(
+      host,
+      expect.objectContaining({ x: 25, y: 30, width: 41, height: 30 }),
+    )
+  })
+
+  it('puts getComputedStyle back, even when the capture fails', async () => {
+    const original = window.getComputedStyle
+    html2canvas.mockImplementationOnce(async () => {
+      expect(window.getComputedStyle).not.toBe(original)
+      throw new Error('render failed')
+    })
+    await expect(captureElement(target)).rejects.toThrow('render failed')
+    expect(window.getComputedStyle).toBe(original)
+  })
+
   it('rejects when the canvas cannot produce a blob', async () => {
     html2canvas.mockResolvedValueOnce({ toBlob: (cb) => cb(null) })
     await expect(captureElement(target)).rejects.toThrow('toBlob failed')

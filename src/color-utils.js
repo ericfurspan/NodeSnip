@@ -219,6 +219,12 @@ export function normalizeDocumentColors(doc, resolve = resolveColorToRgb) {
   if (!view) return
 
   doc.querySelectorAll('*').forEach(el => {
+    // With a CSS transition on a colour, the rewrite below would start one, and
+    // html2canvas would read its first frame: still the old colour, or an oklab()
+    // mix of both. html2canvas turns transitions off in its clone, but a page's
+    // `!important` rule and copied ::before/::after styles win over that.
+    el.style.setProperty('transition-property', 'none', 'important')
+
     const cs = view.getComputedStyle(el)
 
     // Solid colours: rewrite, and if a token still can't be resolved fall back to a

@@ -8,6 +8,7 @@ const ownedNodes = new Set()
 
 function ownNode(el) {
   el.setAttribute(NS, '')
+  el.setAttribute('data-html2canvas-ignore', '') // keep the spinner out of captures
   ownedNodes.add(el)
   return el
 }

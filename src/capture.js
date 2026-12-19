@@ -24,6 +24,11 @@ const EXPECTED_LIMIT_MESSAGE =
   'Can\'t capture — the element may be inside a protected or cross-origin frame.'
 const UNKNOWN_FAILURE_MESSAGE = 'Capture failed.'
 
+// Fail fast on slow/blocked images instead of waiting html2canvas's 15 s default.
+// Complex SPAs (e.g. Cloudflare-protected pages) can have CDN assets that hang on
+// CORS preflight for a long time before the browser gives up.
+const IMAGE_TIMEOUT_MS = 3000
+
 // Determines the backdrop to capture a node-scoped element against. html2canvas
 // otherwise defaults to opaque WHITE, which makes a translucent element (e.g. a
 // shadcn card with a semi-transparent fill, or any element with no background of
@@ -66,6 +71,75 @@ export function clampNegativeSvgRects(doc) {
     if (!isNaN(cw) && cw < 0) rect.style.setProperty('width', '0px', 'important')
     if (!isNaN(ch) && ch < 0) rect.style.setProperty('height', '0px', 'important')
   })
+}
+
+// html2canvas waits for every image in its hidden clone of the page to finish
+// loading, and nothing limits that wait: one image that never answers and the
+// capture never ends. While html2canvas runs, this gives those images
+// IMAGE_TIMEOUT_MS, then drops the ones still loading from the clone, so the
+// capture goes on without them. Returns a function that stops the watch.
+function limitCloneImageWait(doc) {
+  const existing = new Set(doc.querySelectorAll('iframe.html2canvas-container'))
+  let deadline = null
+  const timer = setInterval(() => {
+    const frame = [...doc.querySelectorAll('iframe.html2canvas-container')]
+      .find(el => !existing.has(el))
+    if (!frame) return
+    deadline ??= Date.now() + IMAGE_TIMEOUT_MS
+    if (Date.now() < deadline) return
+    for (const img of frame.contentDocument?.images ?? []) {
+      if (img.complete) continue
+      img.closest('picture')?.querySelectorAll('source').forEach(source => source.remove())
+      img.removeAttribute('srcset')
+      img.removeAttribute('src')
+    }
+  }, 100)
+  return () => clearInterval(timer)
+}
+
+// html2canvas copies every computed style of most elements one by one. Chrome lists
+// a page's custom properties (--*) among them, and a site with a large design system
+// has thousands, which froze the tab for many seconds. The copied values are already
+// resolved, so the copy doesn't need them. Chrome lists them after the standard
+// properties: while html2canvas runs, this ends each list before the first one.
+// Content scripts have their own `window`, so the page never sees the replacement.
+// Returns a function that puts the original back.
+function hideCustomProperties(view) {
+  const original = view.getComputedStyle
+  const names = [...original.call(view, view.document.documentElement)]
+  const firstCustom = names.findIndex(name => name.startsWith('--'))
+  const standardCount = firstCustom === -1 ? names.length : firstCustom
+  view.getComputedStyle = (...args) => {
+    const style = original.apply(view, args)
+    if (style.length > standardCount) {
+      Object.defineProperty(style, 'length', { value: standardCount, configurable: true })
+    }
+    return style
+  }
+  return () => { view.getComputedStyle = original }
+}
+
+// html2canvas can only be pointed at an HTML element. For an SVG element (an icon,
+// a logo, one shape in a chart) this returns the HTML element around it, plus the
+// crop that leaves just the element the user picked.
+function resolveRenderTarget(target) {
+  let host = target
+  while (host.parentElement && !(host instanceof HTMLElement)) host = host.parentElement
+  if (host === target) return { host, crop: {} }
+  // For <body>, html2canvas measures from the top left of the whole document.
+  const outer = host === host.ownerDocument.body
+    ? { left: -window.scrollX, top: -window.scrollY }
+    : host.getBoundingClientRect()
+  const inner = target.getBoundingClientRect()
+  return {
+    host,
+    crop: {
+      x: inner.left - outer.left,
+      y: inner.top - outer.top,
+      width: Math.ceil(inner.width),
+      height: Math.ceil(inner.height),
+    },
+  }
 }
 
 // True when an error represents an expected browser limitation (cross-origin frame,
@@ -118,16 +192,17 @@ export async function captureElement(target) {
     }
   }
 
-  const canvas = await html2canvas(target, {
+  const { host, crop } = resolveRenderTarget(target)
+  const stopImageWait = limitCloneImageWait(target.ownerDocument)
+  const restoreComputedStyle = hideCustomProperties(target.ownerDocument.defaultView)
+  const canvas = await html2canvas(host, {
+    ...crop,
     useCORS: true,
     logging: false,
     // Capture against the page's real background instead of html2canvas's default
     // white, so translucent backgrounds keep their true tone (see helper above).
     backgroundColor: resolveCaptureBackground(target),
-    // Fail fast on slow/blocked resources instead of waiting the 15 s default.
-    // Complex SPAs (e.g. Cloudflare-protected pages) can have CDN assets that
-    // hang on CORS preflight for a long time before the browser gives up.
-    imageTimeout: 3000,
+    imageTimeout: IMAGE_TIMEOUT_MS,
     scrollX: window.scrollX,
     scrollY: window.scrollY,
     windowWidth: window.innerWidth,
@@ -140,6 +215,9 @@ export async function captureElement(target) {
       clampNegativeSvgRects(doc)
       normalizeDocumentColors(doc)
     },
+  }).finally(() => {
+    stopImageWait()
+    restoreComputedStyle()
   })
 
   return new Promise((resolve, reject) =>
