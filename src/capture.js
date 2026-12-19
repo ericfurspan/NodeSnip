@@ -24,6 +24,11 @@ const EXPECTED_LIMIT_MESSAGE =
   'Can\'t capture — the element may be inside a protected or cross-origin frame.'
 const UNKNOWN_FAILURE_MESSAGE = 'Capture failed.'
 
+// Fail fast on slow/blocked images instead of waiting html2canvas's 15 s default.
+// Complex SPAs (e.g. Cloudflare-protected pages) can have CDN assets that hang on
+// CORS preflight for a long time before the browser gives up.
+const IMAGE_TIMEOUT_MS = 3000
+
 // Determines the backdrop to capture a node-scoped element against. html2canvas
 // otherwise defaults to opaque WHITE, which makes a translucent element (e.g. a
 // shadcn card with a semi-transparent fill, or any element with no background of
@@ -66,6 +71,28 @@ export function clampNegativeSvgRects(doc) {
     if (!isNaN(cw) && cw < 0) rect.style.setProperty('width', '0px', 'important')
     if (!isNaN(ch) && ch < 0) rect.style.setProperty('height', '0px', 'important')
   })
+}
+
+// html2canvas waits for every image in its hidden clone of the page, with no time
+// limit. A `loading="lazy"` image below the fold never loads there, so the capture
+// would hang forever. While html2canvas runs, this tells those images to load now,
+// and reports any still unfinished after IMAGE_TIMEOUT_MS as failed, which
+// html2canvas accepts. Returns a function that stops the watch.
+function settleCloneImages(doc) {
+  const existing = new Set(doc.querySelectorAll('iframe.html2canvas-container'))
+  let deadline = null
+  const timer = setInterval(() => {
+    const frame = [...doc.querySelectorAll('iframe.html2canvas-container')]
+      .find(el => !existing.has(el))
+    const pending = [...(frame?.contentDocument?.images ?? [])].filter(img => !img.complete)
+    if (!pending.length) return
+    deadline ??= Date.now() + IMAGE_TIMEOUT_MS
+    for (const img of pending) {
+      img.loading = 'eager'
+      if (Date.now() >= deadline) img.dispatchEvent(new Event('error'))
+    }
+  }, 50)
+  return () => clearInterval(timer)
 }
 
 // True when an error represents an expected browser limitation (cross-origin frame,
@@ -118,16 +145,14 @@ export async function captureElement(target) {
     }
   }
 
+  const stopSettling = settleCloneImages(target.ownerDocument)
   const canvas = await html2canvas(target, {
     useCORS: true,
     logging: false,
     // Capture against the page's real background instead of html2canvas's default
     // white, so translucent backgrounds keep their true tone (see helper above).
     backgroundColor: resolveCaptureBackground(target),
-    // Fail fast on slow/blocked resources instead of waiting the 15 s default.
-    // Complex SPAs (e.g. Cloudflare-protected pages) can have CDN assets that
-    // hang on CORS preflight for a long time before the browser gives up.
-    imageTimeout: 3000,
+    imageTimeout: IMAGE_TIMEOUT_MS,
     scrollX: window.scrollX,
     scrollY: window.scrollY,
     windowWidth: window.innerWidth,
@@ -140,7 +165,7 @@ export async function captureElement(target) {
       clampNegativeSvgRects(doc)
       normalizeDocumentColors(doc)
     },
-  })
+  }).finally(stopSettling)
 
   return new Promise((resolve, reject) =>
     canvas.toBlob(b => b ? resolve(b) : reject(new Error('toBlob failed')), 'image/png')

@@ -7,9 +7,11 @@ permissions:
 jobs:
   diagnose:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -17,4 +19,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm install --no-save playwright-core
-      - run: node tests/browser/diagnose.mjs
+      - name: After the fix
+        run: cp dist/content.js /tmp/after.js && node tests/browser/diagnose.mjs /tmp/after.js
+      - name: Before the fix
+        run: git checkout -q origin/master -- src && npm run build && node tests/browser/diagnose.mjs dist/content.js
