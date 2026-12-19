@@ -29,11 +29,12 @@ not authorize uploading or publishing it.
 
 ## Verification
 
-- The standard check in Commands is the highest evidence agents can reach. `npm test`
-  runs the Vitest suites under jsdom, which exercise the background, picker, content,
-  capture, and color-normalization logic with `html2canvas` mocked. `npm run build`
-  enforces the classic-script and third-party-notice invariants. Rendering, clipboard
-  writes, and downloads run only in a real browser.
+- `npm test` runs the Vitest suites under jsdom, which exercise the background, picker,
+  content, capture, and color-normalization logic with `html2canvas` mocked. `npm run
+  build` enforces the classic-script and third-party-notice invariants.
+- The `Try it` CI job runs the built content script in real Chrome on test pages and
+  checks the downloaded PNGs (`tests/browser/capture.mjs`). Add a page there for every
+  fixed rendering fault. It does not cover the toolbar click or clipboard permission.
 - Only the Owner can verify the loaded extension in each target browser. A change that
   claims support for a browser, or changes behavior `README.md` or `STORE_LISTING.md`
   advertises, needs that real-browser pass before merge. Its pull request names that

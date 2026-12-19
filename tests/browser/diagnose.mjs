@@ -50,7 +50,7 @@ async function attempt(name, load, action) {
     const x = box.x + Math.min(box.width / 2, 100), y = box.y + Math.min(box.height / 2, 20)
     await page.mouse.move(x, y); await page.mouse.move(x + 1, y + 1)
     await page.mouse.click(x + 1, y + 1)
-    const download = action === 'download' ? page.waitForEvent('download', { timeout: 20000 }).then(() => 'saved', () => 'no file') : null
+    const download = action === 'download' ? page.waitForEvent('download', { timeout: 20000 }).then(async d => { await d.saveAs('site-captures/' + name.replace(/[^a-z]+/gi, '-') + '.png'); return 'saved' }, () => 'no file') : null
     console.log('   ', name, JSON.stringify(await page.evaluate(([x, y]) => { const e = document.elementsFromPoint(x, y).find(e => !e.hasAttribute('data-nodesnip')); const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); const all = [...document.querySelectorAll('*')]; return { tag: e.tagName, cls: String(e.className).slice(0, 60), w: r.width, h: r.height, nodes: all.length, custom: all.filter(n => n.closest('*') && n.tagName.includes('-')).length, styleProps: cs.length, customProps: [...cs].filter(p => p.startsWith('--')).length } }, [x, y])))
     await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 5000 }); await cdp.send('Profiler.start')
     const started = Date.now()

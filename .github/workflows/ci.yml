@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, claude/project-thread-dffun0]
+
+permissions:
+  contents: read
+
+jobs:
+  try-it:
+    name: Try it
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm install --no-save playwright-core@1
+      - name: Capture test pages in real Chrome
+        run: node tests/browser/capture.mjs
+      - name: TEMP sites and before
+        if: always()
+        run: |
+          node tests/browser/diagnose.mjs dist/content.js
+          git checkout -q origin/master -- src && npm run build && mv browser-captures after-captures
+          node tests/browser/capture.mjs || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: captures
+          path: "*-captures"
