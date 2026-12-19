@@ -119,6 +119,19 @@ function hideCustomProperties(view) {
   return () => { view.getComputedStyle = original }
 }
 
+// html2canvas finds each font's baseline by placing this 1x1 image beside text in the
+// page. Where the page makes images `display: block`, as Tailwind does, the image drops
+// to the next line, and all text is drawn too low and cut off. This keeps that one
+// image inline. Returns a function that removes the rule.
+const BASELINE_IMAGE =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+function keepBaselineImageInline(doc) {
+  const style = doc.createElement('style')
+  style.textContent = `img[src="${BASELINE_IMAGE}"] { display: inline !important }`
+  doc.documentElement.appendChild(style)
+  return () => style.remove()
+}
+
 // html2canvas can only be pointed at an HTML element. For an SVG element (an icon,
 // a logo, one shape in a chart) this returns the HTML element around it, plus the
 // crop that leaves just the element the user picked.
@@ -194,6 +207,7 @@ export async function captureElement(target) {
 
   const { host, crop } = resolveRenderTarget(target)
   const stopImageWait = limitCloneImageWait(target.ownerDocument)
+  const removeBaselineRule = keepBaselineImageInline(target.ownerDocument)
   const restoreComputedStyle = hideCustomProperties(target.ownerDocument.defaultView)
   const canvas = await html2canvas(host, {
     ...crop,
@@ -217,6 +231,7 @@ export async function captureElement(target) {
     },
   }).finally(() => {
     stopImageWait()
+    removeBaselineRule()
     restoreComputedStyle()
   })
 
