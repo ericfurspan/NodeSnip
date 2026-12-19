@@ -38,16 +38,23 @@ async function site(name, url, pick) {
   } catch (e) { console.log(`== ${name} ERROR ${e.message.split('\n')[0]}`); await page.screenshot({ path: `${OUT}/${name}-error.png` }).catch(() => {}) }
   await ctx.close()
 }
-await site('stockanalysis', 'https://stockanalysis.com/', async p => p.locator('h1').first().locator('xpath=..'))
-await site('tailwind', 'https://tailwindcss.com/', async p => p.locator('h1').first())
 await site('fidelity', 'https://digital.fidelity.com/prgw/digital/research/quote/dashboard/summary?symbol=INTC', async p => {
   await p.waitForTimeout(8000)
-  const texts = await p.evaluate(() => [...document.querySelectorAll('button,a,[role=button]')].map(b => b.innerText?.trim()).filter(t => t && /statist|more|all|detail/i.test(t)).slice(0, 40))
-  console.log('buttons ' + JSON.stringify(texts))
-  for (const n of [/key statistics/i, /view (all|more)/i, /more.*statist/i, /statistics details/i]) {
-    const b = p.getByRole('button', { name: n }).or(p.getByRole('link', { name: n })).first()
-    if (await b.count()) { await b.click({ timeout: 5000 }).catch(e => console.log(e.message.split('\n')[0])); await p.waitForTimeout(4000); if (await p.getByText('Key statistics details').count()) break }
+  for (let y = 0; y < 5000; y += 500) { await p.mouse.wheel(0, 500); await p.waitForTimeout(600) }
+  const near = await p.evaluate(() => {
+    const all = []; const walk = r => { for (const e of r.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot) } }; walk(document)
+    return all.filter(e => /^(key statistics|more|view all|view more|see more|details?|view details|show more)/i.test((e.innerText || '').trim()) && (e.innerText || '').length < 60).map(e => e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 50) + ' [' + e.innerText.trim() + '] ' + Math.round(e.getBoundingClientRect().y)).slice(0, 60)
+  })
+  console.log('near\n' + near.join('\n'))
+  const open = () => p.getByText('Key statistics details').first().isVisible().catch(() => false)
+  for (const b of await p.locator('button:visible, a:visible, [role=button]:visible').filter({ hasText: /^\s*(more|view all|view more|see more|view details|details|.*statistics.*)\s*$/i }).all()) {
+    const label = (await b.innerText().catch(() => '')).trim()
+    await b.click({ timeout: 3000, noWaitAfter: true }).catch(e => console.log('click', e.message.split('\n')[0])); await p.waitForTimeout(3000)
+    console.log('clicked', label, await open(), p.url())
+    if (await open()) break
   }
+  const chain = await p.getByText('Key statistics details').first().evaluate(e => { const o = []; for (let a = e; a; a = a.parentElement || a.getRootNode().host) { const r = a.getBoundingClientRect(), c = getComputedStyle(a); o.push(a.tagName + '.' + String(a.className).slice(0, 60) + ' role=' + a.getAttribute('role') + ' ' + [r.x, r.y, r.width, r.height].map(Math.round) + ' bg=' + c.backgroundColor + ' pos=' + c.position + ' ov=' + c.overflow) } return o }, null, { timeout: 4000 })
+  console.log('chain\n' + chain.join('\n'))
   return p.getByText('Key statistics details').first().locator('xpath=ancestor::*[contains(@class,"modal") or contains(@class,"dialog") or @role="dialog"][1]')
 })
 await browser.close()
