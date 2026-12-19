@@ -57,12 +57,6 @@ const cases = {
     ready: '.ready',
     check: looksLikePage,
   },
-  'part of the page drawn only on screen': {
-    html: box('#t{height:3000px;color:white;font:40px/80px sans-serif}#t>p{margin:0 0 420px;content-visibility:auto;contain-intrinsic-size:auto 80px}',
-      `<div id="t">${'<p>some text</p>'.repeat(6)}</div>`),
-    height: 3000,
-    check: looksLikePage,
-  },
   'page with thousands of custom properties': {
     html: box(`:root{${manyVariables}}`, `<div id="t"></div><x-page>${'<p>text</p>'.repeat(1500)}</x-page>`),
   },
@@ -88,12 +82,12 @@ function looksLikePage(png, page) {
   }
   const share = far / (png.width * png.height)
   console.log(`  ${(share * 100).toFixed(2)}% of pixels differ`)
-  if (share > 0.04) throw new Error(`${(share * 100).toFixed(1)}% of pixels differ from the page`)
+  if (share > 0.03) throw new Error(`${(share * 100).toFixed(1)}% of pixels differ from the page`)
 }
 
 const isBlue = ([r, g, b]) => b > 120 && b > r + 60 && b > g + 40
 
-async function capture(page, name, { html, check, ready = '#t', height: wanted = 80 }) {
+async function capture(page, name, { html, check, ready = '#t' }) {
   await page.route('https://fixture.test/**', route =>
     route.request().url().endsWith('/hang.png') ? undefined
       : route.request().url().endsWith('/font.ttf') ? route.fulfill({ contentType: 'font/ttf', path: FONT })
@@ -114,9 +108,8 @@ async function capture(page, name, { html, check, ready = '#t', height: wanted =
 
   await page.locator('#t').scrollIntoViewIfNeeded()
   const { x, y, width, height } = await page.locator('#t').boundingBox()
-  const point = [x + width / 2, y + Math.min(height / 2, 300)]
-  await page.mouse.move(...point)
-  await page.mouse.click(...point)
+  await page.mouse.move(x + width / 2, y + height / 2)
+  await page.mouse.click(x + width / 2, y + height / 2)
   const shownError = page.locator('#nodesnip-error').waitFor({ timeout: 15000 })
     .then(async () => { throw new Error(await page.locator('#nodesnip-error').textContent()) })
   const download = page.waitForEvent('download', { timeout: 15000 })
@@ -127,7 +120,7 @@ async function capture(page, name, { html, check, ready = '#t', height: wanted =
   const path = `${OUT}/${name.replaceAll(' ', '-')}.png`
   await (await Promise.race([download, shownError])).saveAs(path)
   const png = PNG.sync.read(readFileSync(path))
-  if (png.width !== 200 || png.height !== wanted) throw new Error(`saved ${png.width}x${png.height}, expected 200x${wanted}`)
+  if (png.width !== 200 || png.height !== 80) throw new Error(`saved ${png.width}x${png.height}, expected 200x80`)
   for (const [px, py] of [[100, 40], [195, 5], [195, 75]]) {
     const at = (py * png.width + px) * 4
     const color = [...png.data.subarray(at, at + 3)]

@@ -148,6 +148,29 @@ function sizeCanvas(canvas, { width, height }) {
   }
 }
 
+// html2canvas's clone of the page has the style sheets and fonts found in the page's
+// HTML, but not those a script added: without them a page that is styled this way comes
+// out with no styles at all, and text in such a font is measured in another one, so its
+// words overlap. This adds both to the clone and waits, IMAGE_TIMEOUT_MS at most, for
+// the fonts the clone then starts to load.
+async function copyScriptedStyles(from, to) {
+  const sheets = [...from.adoptedStyleSheets ?? []].map(sheet => {
+    // A sheet belongs to the document it was made for, so the clone needs its own.
+    const copy = new to.defaultView.CSSStyleSheet({ media: sheet.media.mediaText, disabled: sheet.disabled })
+    copy.replaceSync([...sheet.cssRules].map(rule => rule.cssText).join('\n'))
+    return copy
+  })
+  const fonts = [...from.fonts ?? []].filter(font => {
+    // Fonts from the page's own CSS are in the clone already, and can't be added by hand.
+    try { return to.fonts.add(font) } catch { return false }
+  })
+  if (!sheets.length && !fonts.length) return
+
+  to.adoptedStyleSheets = sheets
+  to.documentElement.getBoundingClientRect() // lays the clone out, which starts the fonts loading
+  await Promise.race([to.fonts.ready, new Promise(resolve => setTimeout(resolve, IMAGE_TIMEOUT_MS))])
+}
+
 // html2canvas can only be pointed at an HTML element. For an SVG element (an icon,
 // a logo, one shape in a chart) this returns the HTML element around it, plus the
 // crop that leaves just the element the user picked.
@@ -240,7 +263,8 @@ export async function captureElement(target) {
     scrollY: window.scrollY,
     windowWidth: window.innerWidth,
     windowHeight: window.innerHeight,
-    onclone(doc, clonedHost) {
+    async onclone(doc, clonedHost) {
+      await copyScriptedStyles(target.ownerDocument, doc)
       // Two things abort a capture outright and both are fixable in the clone:
       // invalid SVG geometry, and colour functions html2canvas can't parse
       // (oklch(), color(), color-mix(), and any future CSS colour syntax — it
