@@ -132,6 +132,22 @@ function keepBaselineImageInline(doc) {
   return () => style.remove()
 }
 
+// html2canvas keeps a box's shadow off the box by clipping to everything around it, but
+// takes "everything" to be the canvas's own size, measured from the top left of the
+// page. A box further across or down than that gets its shadow painted on top of it.
+// This sizes `canvas` as html2canvas would, then reports a size that reaches past the
+// end of the page, which is what the clipping reads.
+function sizeCanvas(canvas, { width, height }) {
+  const page = document.documentElement
+  for (const [side, size, extent] of [
+    ['width', width, page.scrollWidth],
+    ['height', height, page.scrollHeight],
+  ]) {
+    canvas[side] = Math.floor(size * window.devicePixelRatio)
+    Object.defineProperty(canvas, side, { value: canvas[side] + extent })
+  }
+}
+
 // html2canvas can only be pointed at an HTML element. For an SVG element (an icon,
 // a logo, one shape in a chart) this returns the HTML element around it, plus the
 // crop that leaves just the element the user picked.
@@ -209,8 +225,11 @@ export async function captureElement(target) {
   const stopImageWait = limitCloneImageWait(target.ownerDocument)
   const removeBaselineRule = keepBaselineImageInline(target.ownerDocument)
   const restoreComputedStyle = hideCustomProperties(target.ownerDocument.defaultView)
+  const sizedCanvas = document.createElement('canvas')
   const canvas = await html2canvas(host, {
     ...crop,
+    canvas: sizedCanvas,
+    scale: window.devicePixelRatio,
     useCORS: true,
     logging: false,
     // Capture against the page's real background instead of html2canvas's default
@@ -221,13 +240,18 @@ export async function captureElement(target) {
     scrollY: window.scrollY,
     windowWidth: window.innerWidth,
     windowHeight: window.innerHeight,
-    onclone(doc) {
+    onclone(doc, clonedHost) {
       // Two things abort a capture outright and both are fixable in the clone:
       // invalid SVG geometry, and colour functions html2canvas can't parse
       // (oklch(), color(), color-mix(), and any future CSS colour syntax — it
       // only knows rgb/rgba/hsl/hsla). Each belongs to the module named for it.
       clampNegativeSvgRects(doc)
       normalizeDocumentColors(doc)
+      const { width, height } = clonedHost.getBoundingClientRect()
+      sizeCanvas(sizedCanvas, {
+        width: crop.width ?? Math.ceil(width),
+        height: crop.height ?? Math.ceil(height),
+      })
     },
   }).finally(() => {
     stopImageWait()

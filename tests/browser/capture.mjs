@@ -29,14 +29,33 @@ const cases = {
     html: `<!doctype html><svg width="300" height="200"><rect width="300" height="200" fill="red"/>
       <rect id="t" x="50" y="60" width="200" height="80" fill="blue"/></svg>`,
   },
+  'shadowed box far down the page': {
+    html: box('#t{margin:1500px 0 0 900px;box-shadow:0 4px 8px red}'),
+  },
+  'text where images are blocks': {
+    html: box('img{display:block}#t{color:white;font:40px/80px sans-serif;text-indent:120px}', '<div id="t">HH</div>'),
+    check: textIsCentered,
+  },
   'page with thousands of custom properties': {
     html: box(`:root{${manyVariables}}`, `<div id="t"></div><x-page>${'<p>text</p>'.repeat(1500)}</x-page>`),
   },
 }
 
+// The white letters' top and bottom edges are about as far from the box's edges.
+function textIsCentered(png) {
+  const rows = Array.from({ length: png.height }, (_, y) => y).filter(y =>
+    Array.from({ length: png.width }, (_, x) => (y * png.width + x) * 4)
+      .some(at => png.data[at] > 200 && png.data[at + 1] > 200))
+  const above = rows[0]
+  const below = png.height - 1 - rows.at(-1)
+  if (!rows.length || Math.abs(above - below) > 6) {
+    throw new Error(`letters are ${above} px from the top and ${below} px from the bottom`)
+  }
+}
+
 const isBlue = ([r, g, b]) => b > 120 && b > r + 60 && b > g + 40
 
-async function capture(page, name, html) {
+async function capture(page, name, { html, check }) {
   await page.route('https://fixture.test/**', route =>
     route.request().url().endsWith('/hang.png') ? undefined
       : route.fulfill({ contentType: 'text/html', body: html }))
@@ -52,6 +71,7 @@ async function capture(page, name, html) {
   })
   if (exceptionDetails) throw new Error(`content script failed: ${exceptionDetails.exception?.description}`)
 
+  await page.locator('#t').scrollIntoViewIfNeeded()
   const { x, y, width, height } = await page.locator('#t').boundingBox()
   await page.mouse.move(x + width / 2, y + height / 2)
   await page.mouse.click(x + width / 2, y + height / 2)
@@ -71,17 +91,18 @@ async function capture(page, name, html) {
     const color = [...png.data.subarray(at, at + 3)]
     if (!isBlue(color)) throw new Error(`pixel ${px},${py} is rgb(${color}), expected blue`)
   }
+  check?.(png)
 }
 
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome' })
 console.log(`Chrome ${browser.version()}`)
 let failed = 0
-for (const [name, { html }] of Object.entries(cases)) {
+for (const [name, test] of Object.entries(cases)) {
   const page = await browser.newPage()
   const started = Date.now()
   try {
-    await capture(page, name, html)
+    await capture(page, name, test)
     console.log(`✓ ${name} (${Date.now() - started} ms)`)
   } catch (err) {
     failed++

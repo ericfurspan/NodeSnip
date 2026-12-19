@@ -220,7 +220,7 @@ describe('captureElement', () => {
     expect(typeof options.onclone).toBe('function')
 
     const rect = svgRect({ width: '-5' })
-    options.onclone(document)
+    options.onclone(document, target)
 
     expect(rect.getAttribute('width')).toBe('0')
     expect(normalizeDocumentColors).toHaveBeenCalledWith(document)

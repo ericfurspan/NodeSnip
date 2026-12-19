@@ -26,9 +26,13 @@ jobs:
       - run: npm install --no-save playwright-core@1
       - name: Capture test pages in real Chrome
         run: node tests/browser/capture.mjs
-      - name: TEMP real sites
+      - name: TEMP before the fix
         if: always()
-        run: node tests/browser/diagnose.mjs dist/content.js browser-captures/sites
+        run: |
+          mv browser-captures after && mkdir browser-captures && mv after browser-captures/
+          cp src/capture.js /tmp/c.js && curl -fsSL https://raw.githubusercontent.com/ericfurspan/NodeSnip/master/src/capture.js -o src/capture.js
+          npm run build >/dev/null && node tests/browser/capture.mjs || true
+          grep -n "MASK_OFFSET\|canvas.width\|options.canvas\|opts.canvas\|SMALL_IMAGE = " node_modules/html2canvas/dist/html2canvas.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
