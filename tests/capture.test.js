@@ -160,7 +160,8 @@ describe('captureElement', () => {
 
   it('renders the HTML element around an SVG shape, cropped to the shape', async () => {
     const rect = svgRect()
-    const host = rect.ownerSVGElement.parentElement
+    const host = target
+    host.appendChild(rect.ownerSVGElement)
     host.getBoundingClientRect = () => ({ left: 10, top: 20, width: 500, height: 400 })
     rect.getBoundingClientRect = () => ({ left: 35, top: 50, width: 40.2, height: 30 })
     await captureElement(rect)

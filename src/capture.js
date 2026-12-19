@@ -126,7 +126,10 @@ function resolveRenderTarget(target) {
   let host = target
   while (host.parentElement && !(host instanceof HTMLElement)) host = host.parentElement
   if (host === target) return { host, crop: {} }
-  const outer = host.getBoundingClientRect()
+  // For <body>, html2canvas measures from the top left of the whole document.
+  const outer = host === host.ownerDocument.body
+    ? { left: -window.scrollX, top: -window.scrollY }
+    : host.getBoundingClientRect()
   const inner = target.getBoundingClientRect()
   return {
     host,
